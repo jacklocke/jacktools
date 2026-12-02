@@ -82,21 +82,37 @@ fs_file_matches() {
     [[ -f "$file" ]] && cmp -s <("$@") "$file"
 }
 
-# fs_write_managed FILE LABEL MODE CMD [ARGS...]: write the output of CMD to FILE (a real
-# path, already passed through root_path). Nothing happens when FILE already matches;
-# otherwise parent directory, backup and atomic install. FS_UNDO tells fs_restore how to
-# take the change back.
+# fs_link_target FILE: FILE itself, or the file a symbolic link points to. Replacing the link
+# with a regular file would detach it from its target (trixie links /etc/default/locale to
+# /etc/locale.conf). A target outside the JackTools root is refused.
+fs_link_target() {
+    local target
+    if [[ ! -L "$1" ]]; then printf '%s' "$1"; return 0; fi
+    target=$(readlink -f -- "$1") || return 1
+    [[ -z "$JACKTOOLS_ROOT" || "$target" == "$(readlink -f -- "$JACKTOOLS_ROOT")"/* ]] || return 1
+    [[ ! -e "$target" || -f "$target" ]] || return 1
+    printf '%s' "$target"
+}
+
+# fs_write_managed [--owner USER:GROUP] FILE LABEL MODE CMD [ARGS...]: write the output of
+# CMD to FILE (a real path, already passed through root_path; a symbolic link is written
+# through). Nothing happens when FILE already matches; otherwise parent directory, backup and
+# atomic install (owned by USER:GROUP, root by default). FS_UNDO tells fs_restore how to take
+# the change back.
 fs_write_managed() {
-    local file="$1" label="$2" mode="$3" candidate backup
+    local owner=root group=root file label mode candidate backup
+    if [[ "$1" == --owner ]]; then owner=${2%%:*}; group=${2#*:}; shift 2; fi
+    file="$1" label="$2" mode="$3"
     shift 3
     FS_UNDO=""
+    file=$(fs_link_target "$file") || return 1
     fs_mktemp candidate
     "$@" >"$candidate" || return 1
     [[ -f "$file" ]] && cmp -s "$candidate" "$file" && return 0
     [[ "$JACKTOOLS_DRY_RUN" == 1 ]] && return 0
     mkdir -p -- "$(dirname -- "$file")" || return 1
     backup=$(backup_file "$file" "$label") || return 1
-    atomic_install "$candidate" "$file" "$mode" || return 1
+    atomic_install "$candidate" "$file" "$mode" "$owner" "$group" || return 1
     FS_UNDO="${backup:-remove}"
 }
 

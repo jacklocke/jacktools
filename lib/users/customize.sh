@@ -189,14 +189,14 @@ custom_collect_user() {
     done
     CFG["CUSTOM_MODULES:$user"]="${modules[*]}"
     CFG["CUSTOM_EXTRAS:$user"]="${extras[*]}"
-    if [[ " ${extras[*]} " == *" docker_group "* ]]; then
+    if words_has "${extras[*]}" docker_group; then
         ui_warn customize.docker_group_warning
         ui_confirm customize.docker_group_confirm "$user" || CFG["CUSTOM_EXTRAS:$user"]="${CFG["CUSTOM_EXTRAS:$user"]/docker_group/}"
     fi
-    if [[ " ${extras[*]} " == *" ssh_key "* ]]; then
+    if words_has "${extras[*]}" ssh_key; then
         ui_ask "CFG[CUSTOM_KEY:$user]" valid_ssh_public_key admin.invalid_key customize.prompt.key "$user" || return 1
     fi
-    if [[ " ${extras[*]} " == *" sudo "* ]]; then
+    if words_has "${extras[*]}" sudo; then
         account_ask_sudo "CFG[CUSTOM_SUDO:$user]" || return 1
     fi
     return 0
@@ -207,7 +207,7 @@ customize_collect() {
     local user i
     custom_load_modules || return 1
     mapfile -t users < <(users_discover)
-    if [[ -n "${CFG[ADMIN_USER]:-}" && " ${users[*]} " != *" ${CFG[ADMIN_USER]} "* ]]; then users+=("${CFG[ADMIN_USER]}"); fi
+    if [[ -n "${CFG[ADMIN_USER]:-}" ]] && ! words_has "${users[*]}" "${CFG[ADMIN_USER]}"; then users+=("${CFG[ADMIN_USER]}"); fi
     users+=(root)
     for user in "${users[@]}"; do
         labels+=("$(custom_user_label "$user")")
@@ -227,7 +227,7 @@ customize_collect() {
     done
     CFG[BANNER]=none
     for user in "${chosen[@]}"; do
-        if [[ " ${CFG["CUSTOM_MODULES:$user"]} " == *" banner "* ]]; then banner_choose || return 1; break; fi
+        if words_has "${CFG["CUSTOM_MODULES:$user"]}" banner; then banner_choose || return 1; break; fi
     done
     if custom_any_module powerline-theme; then pl_choose || return 1; fi
     return 0
@@ -237,7 +237,7 @@ customize_collect() {
 custom_any_module() {
     local user
     for user in ${CFG[CUSTOM_USERS]:-}; do
-        [[ " ${CFG["CUSTOM_MODULES:$user"]:-} " == *" $1 "* ]] && return 0
+        words_has "${CFG["CUSTOM_MODULES:$user"]:-}" "$1" && return 0
     done
     return 1
 }
@@ -257,7 +257,7 @@ custom_render_block() {
         printf '\n# jacktools-path\ncase ":$PATH:" in\n    *":$HOME/.local/bin:"*) ;;\n    *) PATH="$HOME/.local/bin:$PATH" ;;\nesac\n'
     fi
     for i in "${!CUSTOM_MOD_IDS[@]}"; do
-        [[ " ${CFG["CUSTOM_MODULES:$user"]} " == *" ${CUSTOM_MOD_IDS[$i]} "* ]] || continue
+        words_has "${CFG["CUSTOM_MODULES:$user"]}" "${CUSTOM_MOD_IDS[$i]}" || continue
         printf '\n# --- %s\n' "${CUSTOM_MOD_IDS[$i]}"
         sed '1d; /^# The chosen banner is embedded/d' "${CUSTOM_MOD_FILE[$i]}"
         if [[ "${CUSTOM_MOD_IDS[$i]}" == banner && "${CFG[BANNER]:-none}" != none ]]; then
@@ -364,7 +364,7 @@ custom_plan_missing_commands() {
         [[ -v "CUSTOM_MODULE_NEEDS[$id]" ]] || continue
         missing=''
         for cmd in ${CUSTOM_MODULE_NEEDS[$id]}; do
-            command_exists "$cmd" || [[ " ${CFG[PACKAGES]:-} " == *" $cmd "* ]] || missing+=" $cmd"
+            command_exists "$cmd" || words_has "${CFG[PACKAGES]:-}" "$cmd" || missing+=" $cmd"
         done
         [[ -z "$missing" ]] || msg customize.plan_module_needs "$id" "${missing# }"
     done
@@ -377,19 +377,19 @@ customize_plan() {
         msg customize.plan_user "$user" "${CFG["CUSTOM_MODULES:$user"]:-$(msg_get customize.plan_nothing)}"
         if user_exists "$user" && custom_bashrc_ok "$user"; then msg customize.plan_bashrc_same; fi
         extras=" ${CFG["CUSTOM_EXTRAS:$user"]} "
-        [[ "$extras" == *" tmux "* ]] && msg customize.plan_tmux
+        words_has "$extras" tmux && msg customize.plan_tmux
         while IFS= read -r entry; do
             [[ -n "$entry" ]] || continue
             if ! user_exists "$user" || ! custom_module_file_ok "$user" "$entry"; then msg customize.plan_module_file "${entry#*|}"; fi
         done < <(custom_module_files "$user")
         custom_plan_missing_commands "$user"
-        if [[ " ${CFG["CUSTOM_MODULES:$user"]} " == *" powerline-theme "* ]]; then
-            [[ " ${CFG["CUSTOM_MODULES:$user"]} " == *" powerline "* ]] || msg customize.plan_pl_needs_module
+        if words_has "${CFG["CUSTOM_MODULES:$user"]}" powerline-theme; then
+            words_has "${CFG["CUSTOM_MODULES:$user"]}" powerline || msg customize.plan_pl_needs_module
             if ! user_exists "$user" || ! pl_generated_ok "$user"; then msg customize.plan_pl_schemes; fi
         fi
-        [[ "$extras" == *" docker_group "* ]] && msg customize.plan_docker_group
-        [[ "$extras" == *" ssh_key "* ]] && msg customize.plan_key
-        [[ "$extras" == *" sudo "* ]] && msg "customize.plan_sudo_${CFG["CUSTOM_SUDO:$user"]}"
+        words_has "$extras" docker_group && msg customize.plan_docker_group
+        words_has "$extras" ssh_key && msg customize.plan_key
+        words_has "$extras" sudo && msg "customize.plan_sudo_${CFG["CUSTOM_SUDO:$user"]}"
         # msg-keys: customize.plan_sudo_password customize.plan_sudo_nopasswd
     done
     case "${CFG[BANNER]}" in
@@ -403,35 +403,31 @@ customize_plan() {
 
 # ---- Apply
 
+custom_owner() { printf '%s:%s' "$1" "$(user_primary_group "$1")"; }
+
 custom_apply_bashrc() {
-    local user="$1" home bashrc candidate mode status=0
-    home=$(user_home "$user")
-    bashrc="$home/.bashrc"
+    local user="$1" bashrc candidate mode status=0
+    bashrc="$(user_home "$user")/.bashrc"
     managed_block_status "$bashrc" "$CUSTOM_BEGIN" "$CUSTOM_END" || status=$?
     if (( status == 2 )); then ui_error customize.markers_broken "$bashrc"; return 1; fi
     fs_mktemp candidate
     custom_render_bashrc "$user" "$candidate" || { ui_error customize.render_failed "$user"; return 1; }
-    [[ -f "$bashrc" ]] && cmp -s "$candidate" "$bashrc" && return 0
     mode=644
     [[ -f "$bashrc" ]] && mode=$(stat -c %a "$bashrc")
-    backup_file "$bashrc" "bashrc-$user" >/dev/null || return 1
-    atomic_install "$candidate" "$bashrc" "$mode" "$user" "$(user_primary_group "$user")" || return 1
-    state_flag NEW_SHELL
+    fs_write_managed --owner "$(custom_owner "$user")" "$bashrc" "bashrc-$user" "$mode" cat -- "$candidate" || return 1
+    [[ -z "$FS_UNDO" ]] || state_flag NEW_SHELL
 }
 
 custom_apply_tmux() {
-    local user="$1" file
-    custom_tmux_ok "$user" && return 0
-    file="$(user_home "$user")/.tmux.conf"
-    backup_file "$file" "tmux-$user" >/dev/null || return 1
-    atomic_install "$JACKTOOLS_DIR/assets/tmux.conf" "$file" 0644 "$user" "$(user_primary_group "$user")"
+    fs_write_managed --owner "$(custom_owner "$1")" "$(user_home "$1")/.tmux.conf" "tmux-$1" 0644 \
+        cat -- "$JACKTOOLS_DIR/assets/tmux.conf"
 }
 
 # Install the files of the selected modules (e.g. ~/.local/bin/tmux-login-menu.sh, 0755),
 # creating missing directories owned by the user.
 custom_apply_module_files() {
-    local user="$1" entry home group dest rel source
-    home=$(user_home "$user"); group=$(user_primary_group "$user")
+    local user="$1" entry home owner dest rel source
+    home=$(user_home "$user"); owner=$(custom_owner "$user")
     while IFS= read -r entry; do
         [[ -n "$entry" ]] || continue
         custom_module_file_ok "$user" "$entry" && continue
@@ -439,8 +435,8 @@ custom_apply_module_files() {
         dest="$home/$rel"
         custom_make_dirs "$user" "$rel" || return 1
         custom_module_source source "$entry"
-        backup_file "$dest" "module-$user-${rel##*/}" >/dev/null || return 1
-        atomic_install "$source" "$dest" "$(custom_module_file_mode "$source")" "$user" "$group" || return 1
+        fs_write_managed --owner "$owner" "$dest" "module-$user-${rel##*/}" "$(custom_module_file_mode "$source")" \
+            cat -- "$source" || return 1
         log_write INFO "module file installed: $dest"
     done < <(custom_module_files "$user")
     return 0
@@ -457,7 +453,7 @@ customize_apply() {
         extras=" ${CFG["CUSTOM_EXTRAS:$user"]} "
         custom_apply_bashrc "$user" || failed=1
         theme=0
-        if [[ " ${CFG["CUSTOM_MODULES:$user"]} " == *" powerline-theme "* ]]; then
+        if words_has "${CFG["CUSTOM_MODULES:$user"]}" powerline-theme; then
             # The daemon is restarted only when the theme files actually change.
             custom_pl_ok "$user" || theme=1
         fi
@@ -465,12 +461,12 @@ customize_apply() {
         if (( theme )); then
             if pl_apply_generated "$user"; then pl_reload_daemon "$user"; else failed=1; fi
         fi
-        if [[ "$extras" == *" tmux "* ]]; then custom_apply_tmux "$user" || failed=1; fi
-        if [[ "$extras" == *" docker_group "* ]]; then
+        if words_has "$extras" tmux; then custom_apply_tmux "$user" || failed=1; fi
+        if words_has "$extras" docker_group; then
             if group_exists docker; then account_add_group "$user" docker || failed=1; else ui_warn customize.no_docker_group; fi
         fi
-        if [[ "$extras" == *" ssh_key "* ]]; then account_install_key "$user" "${CFG["CUSTOM_KEY:$user"]}" || failed=1; fi
-        if [[ "$extras" == *" sudo "* ]]; then account_set_sudo "$user" "${CFG["CUSTOM_SUDO:$user"]}" || failed=1; fi
+        if words_has "$extras" ssh_key; then account_install_key "$user" "${CFG["CUSTOM_KEY:$user"]}" || failed=1; fi
+        if words_has "$extras" sudo; then account_set_sudo "$user" "${CFG["CUSTOM_SUDO:$user"]}" || failed=1; fi
     done
     (( failed == 0 ))
 }
@@ -481,7 +477,7 @@ customize_config_prepare() {
     custom_load_modules || return 1
     for user in ${CFG[CUSTOM_USERS]}; do
         for id in ${CFG["CUSTOM_MODULES:$user"]}; do
-            [[ " ${CUSTOM_MOD_IDS[*]} " == *" $id "* ]] || { ui_error config.unknown_module "$id"; return 1; }
+            words_has "${CUSTOM_MOD_IDS[*]}" "$id" || { ui_error config.unknown_module "$id"; return 1; }
         done
         [[ -v "CFG[CUSTOM_EXTRAS:$user]" ]] || CFG["CUSTOM_EXTRAS:$user"]=''
     done
@@ -495,8 +491,8 @@ customize_verify() {
         while IFS= read -r entry; do
             [[ -z "$entry" ]] || custom_module_file_ok "$user" "$entry" || return 1
         done < <(custom_module_files "$user")
-        [[ " ${CFG["CUSTOM_EXTRAS:$user"]} " != *" tmux "* ]] || custom_tmux_ok "$user" || return 1
-        [[ " ${CFG["CUSTOM_MODULES:$user"]} " != *" powerline-theme "* ]] || pl_generated_ok "$user" || return 1
+        ! words_has "${CFG["CUSTOM_EXTRAS:$user"]}" tmux || custom_tmux_ok "$user" || return 1
+        ! words_has "${CFG["CUSTOM_MODULES:$user"]}" powerline-theme || pl_generated_ok "$user" || return 1
     done
 }
 

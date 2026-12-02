@@ -14,26 +14,18 @@ fi
 
 ui_is_interactive() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]]; }
 
-ui_info() {
-    local text
+# ui_report LEVEL COLOR LABEL_KEY KEY [ARGS...]: labelled message, also written to the log.
+ui_report() {
+    local level="$1" color="$2" label="$3" text
+    shift 3
     text=$(msg_get "$@")
-    printf '%s%s%s: %s\n' "$GREEN" "$(msg_get ui.label.info)" "$RESET" "$text"
-    log_write INFO "$text"
+    printf '%s%s%s: %s\n' "$color" "$(msg_get "$label")" "$RESET" "$text"
+    log_write "$level" "$text"
 }
 
-ui_warn() {
-    local text
-    text=$(msg_get "$@")
-    printf '%s%s%s: %s\n' "$YELLOW" "$(msg_get ui.label.warn)" "$RESET" "$text" >&2
-    log_write WARN "$text"
-}
-
-ui_error() {
-    local text
-    text=$(msg_get "$@")
-    printf '%s%s%s: %s\n' "$RED" "$(msg_get ui.label.error)" "$RESET" "$text" >&2
-    log_write ERROR "$text"
-}
+ui_info() { ui_report INFO "$GREEN" ui.label.info "$@"; }
+ui_warn() { ui_report WARN "$YELLOW" ui.label.warn "$@" >&2; }
+ui_error() { ui_report ERROR "$RED" ui.label.error "$@" >&2; }
 
 die() {
     ui_error "$@"
@@ -248,7 +240,7 @@ ui_checklist_numeric() {
 
 # ui_pager: page stdin with less on a terminal, plain output otherwise.
 ui_pager() {
-    if [[ -t 1 ]] && command -v less >/dev/null 2>&1; then
+    if [[ -t 1 ]] && command_exists less; then
         less -R
     else
         cat
@@ -268,6 +260,7 @@ ui_header() {
     printf '%s' "$RESET"
     msg ui.header.version "${JACKTOOLS_VERSION:-?}"
     [[ -z ${JACKTOOLS_SOURCE:-} ]] || msg ui.header.source "$JACKTOOLS_SOURCE"
+    [[ -z ${OS_PROFILE:-} ]] || msg ui.header.os "$(os_label)" "${ENV_OS_PRETTY:-$ENV_OS_ID}"
     (( ${JACKTOOLS_DRY_RUN:-0} )) && msg ui.header.dry_run
     return 0
 }

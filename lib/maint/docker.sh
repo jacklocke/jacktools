@@ -46,13 +46,5 @@ maint_docker_logs() {
 }
 
 maint_docker_menu() {
-    local choice
-    local -a items=("$(msg_get maint.docker.prune)" "$(msg_get maint.docker.logs)")
-    while ui_menu choice maint.docker.title items; do
-        case "$choice" in
-            0) maint_do maint_docker_prune ;;
-            1) maint_do maint_docker_logs ;;
-        esac
-    done
-    return 0
+    maint_submenu maint.docker.title "maint.docker.prune|maint_docker_prune" "maint.docker.logs|maint_docker_logs"
 }

@@ -17,12 +17,38 @@ apt_installed_list() {
 
 apt_is_installed() { [[ $'\n'"$(cache_get dpkg apt_installed_list)"$'\n' == *$'\n'"$1"$'\n'* ]]; }
 
+# Another APT/dpkg process holds the locks (replaced in tests).
+apt_locked() {
+    command_exists fuser || return 1
+    fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1
+}
+
 # apt_update_once: refresh the indexes once per run; nothing is installed if this fails.
 apt_update_once() {
     (( APT_UPDATED )) && return 0
     if apt_locked; then ui_error apt.locked; return 1; fi
     if ! run apt-get update; then ui_error apt.update_failed; return 1; fi
     APT_UPDATED=1
+}
+
+# apt_policy_candidates NAMES...: "name candidate" for every package APT knows (read-only).
+apt_policy_candidates() {
+    LC_ALL=C apt-cache policy "$@" 2>/dev/null |
+        awk '/^[^ ].*:$/ { name = substr($0, 1, length($0) - 1) } /^  Candidate:/ { print name, $2 }'
+}
+
+# Package indexes downloaded at least once: without them availability is unknown.
+apt_lists_present() { compgen -G "$(root_path /var/lib/apt/lists)/*_Packages" >/dev/null; }
+
+# apt_unavailable NAMES...: the names this system's repositories cannot install.
+apt_unavailable() {
+    local known name
+    apt_lists_present || return 0
+    known=$'\n'"$(apt_policy_candidates "$@")"$'\n'
+    for name in "$@"; do
+        [[ "$known" == *$'\n'"$name "* && "$known" != *$'\n'"$name (none)"$'\n'* ]] || printf '%s\n' "$name"
+    done
+    return 0
 }
 
 apt_reboot_required() { [[ -e "$(root_path /var/run/reboot-required)" ]]; }
@@ -65,15 +91,19 @@ upgrade_apply() {
 
 packages_collect() {
     local -a labels=() selected=() chosen=()
-    local i name
+    local i name unavailable skipped=''
     parse_packages_file "$JACKTOOLS_DIR/assets/packages.txt" || return 1
-    if [[ "$ENV_VIRT_KIND" == vm && " ${PACKAGE_NAMES[*]} " != *" qemu-guest-agent "* ]]; then
+    if [[ "$ENV_VIRT_KIND" == vm ]] && ! words_has "${PACKAGE_NAMES[*]}" qemu-guest-agent; then
         PACKAGE_NAMES+=(qemu-guest-agent); PACKAGE_DEFAULTS+=(1)
     fi
+    unavailable=$'\n'"$(apt_unavailable "${PACKAGE_NAMES[@]}")"$'\n'
     for i in "${!PACKAGE_NAMES[@]}"; do
         name=${PACKAGE_NAMES[$i]}
         if apt_is_installed "$name"; then
             labels+=("$(msg_get packages.label_installed "$name")")
+        elif [[ "$unavailable" == *$'\n'"$name"$'\n'* ]]; then
+            labels+=("$(msg_get packages.label_unavailable "$name")")
+            PACKAGE_DEFAULTS[i]=0
         elif [[ "$name" == qemu-guest-agent && "$ENV_VIRT_KIND" == vm ]]; then
             labels+=("$(msg_get packages.label_vm "$name")")
         else
@@ -83,8 +113,11 @@ packages_collect() {
     done
     ui_checklist packages.title labels selected || return 1
     for i in "${!PACKAGE_NAMES[@]}"; do
-        [[ ${selected[$i]} == 1 ]] && chosen+=("${PACKAGE_NAMES[$i]}")
+        [[ ${selected[$i]} == 1 ]] || continue
+        name=${PACKAGE_NAMES[$i]}
+        if [[ "$unavailable" == *$'\n'"$name"$'\n'* ]]; then skipped+=" $name"; else chosen+=("$name"); fi
     done
+    [[ -z "$skipped" ]] || ui_warn packages.unavailable_skipped "${skipped# }"
     (( ${#chosen[@]} > 0 )) || return 1
     CFG[PACKAGES]="${chosen[*]}"
 }

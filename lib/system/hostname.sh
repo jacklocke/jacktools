@@ -20,6 +20,22 @@ hosts_render() {
     ' "$1"
 }
 
+# cloud-init (Ubuntu cloud images, Raspberry Pi Imager) can reset the hostname and rewrite
+# /etc/hosts at every boot: a drop-in keeps what JackTools wrote.
+HOSTNAME_CLOUD_DROPIN="/etc/cloud/cloud.cfg.d/99-jacktools-hostname.cfg"
+
+hostname_cloud_present() { [[ -d "$(root_path /etc/cloud/cloud.cfg.d)" ]]; }
+
+hostname_cloud_render() {
+    printf '# Managed by JackTools: keep the hostname and /etc/hosts written by JackTools.\n'
+    printf 'preserve_hostname: true\nmanage_etc_hosts: false\n'
+}
+
+hostname_cloud_ok() {
+    hostname_cloud_present || return 0
+    fs_file_matches "$(root_path "$HOSTNAME_CLOUD_DROPIN")" hostname_cloud_render
+}
+
 hostname_collect() {
     msg hostname.current "$(hostname_current)"
     [[ "$ENV_VIRT_KIND" == container ]] && ui_warn hostname.container_warning
@@ -29,11 +45,13 @@ hostname_collect() {
 hostname_plan() {
     local current
     current=$(hostname_current)
-    if [[ "$current" == "${CFG[HOSTNAME]}" ]] && hostname_hosts_ok; then
+    if [[ "$current" == "${CFG[HOSTNAME]}" ]] && hostname_hosts_ok && hostname_cloud_ok; then
         msg steps.plan.compliant
-    else
-        msg hostname.plan "$current" "${CFG[HOSTNAME]}"
+        return 0
     fi
+    msg hostname.plan "$current" "${CFG[HOSTNAME]}"
+    hostname_cloud_ok || msg hostname.plan_cloud "$HOSTNAME_CLOUD_DROPIN"
+    return 0
 }
 
 hostname_hosts_ok() {
@@ -43,12 +61,9 @@ hostname_hosts_ok() {
 
 # /etc/hostname is written directly (what hostnamectl does for the static name), then
 # hostnamectl updates the running hostname.
-# hostname_write NAME: /etc/hostname and the running hostname.
+# hostname_write NAME: /etc/hostname (with backup) and the running hostname.
 hostname_write() {
-    local candidate
-    fs_mktemp candidate
-    printf '%s\n' "$1" >"$candidate" || return 1
-    atomic_install "$candidate" "$(root_path /etc/hostname)" 0644 || return 1
+    fs_write_managed "$(root_path /etc/hostname)" hostname 0644 printf '%s\n' "$1" || return 1
     run hostnamectl set-hostname "$1"
 }
 
@@ -57,7 +72,6 @@ hostname_apply() {
     old=$(hostname_current)
     hosts=$(root_path /etc/hosts)
     if [[ "$old" != "${CFG[HOSTNAME]}" ]]; then
-        backup_file "$(root_path /etc/hostname)" hostname >/dev/null || return 1
         hostname_write "${CFG[HOSTNAME]}" || return 1
     fi
     # atomic_install leaves /etc/hosts untouched on failure: only the hostname is put back.
@@ -67,9 +81,13 @@ hostname_apply() {
         hostname_write "$old" || true
         return "$STEP_RC_RESTORED"
     fi
+    if ! hostname_cloud_ok; then
+        fs_write_managed "$(root_path "$HOSTNAME_CLOUD_DROPIN")" cloud-hostname 0644 hostname_cloud_render ||
+            { ui_error hostname.cloud_failed; return 1; }
+    fi
     return 0
 }
 
-hostname_verify() { [[ "$(hostname_current)" == "${CFG[HOSTNAME]}" ]] && hostname_hosts_ok; }
+hostname_verify() { [[ "$(hostname_current)" == "${CFG[HOSTNAME]}" ]] && hostname_hosts_ok && hostname_cloud_ok; }
 
 step_register hostname step.hostname system 1

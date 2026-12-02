@@ -25,7 +25,7 @@ status_report() {
     local service state banned ufw_out
     ui_title maint.status.title
     status_line maint.status.host "$(hostname_current)"
-    status_line maint.status.os "${ENV_OS_PRETTY:-?}"
+    status_line maint.status.os "${ENV_OS_PRETTY:-?} ($(os_label), ${OS_ARCH:-?})"
     status_line maint.status.kernel "$(uname -r)"
     status_line maint.status.virt "$ENV_VIRT"
     status_line maint.status.uptime "$(uptime -p 2>/dev/null || true)"
@@ -53,5 +53,6 @@ status_report() {
     status_line maint.status.upgradable "$(status_upgradable_count)"
     if apt_reboot_required; then status_line maint.status.reboot "$(msg_get maint.status.yes)"
     else status_line maint.status.reboot "$(msg_get maint.status.no)"; fi
+    remove_sudoers_file && ui_warn maint.status.pi_nopasswd "$REMOVE_PI_SUDOERS"
     return 0
 }

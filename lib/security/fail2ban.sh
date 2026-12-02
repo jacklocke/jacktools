@@ -15,6 +15,12 @@ valid_maxretry() { [[ "$1" =~ ^[1-9][0-9]?$ ]]; }
 f2b_config_test() { fail2ban-client -t >/dev/null 2>&1; }
 f2b_running() { systemctl is-active --quiet fail2ban 2>/dev/null; }
 
+# Without /var/log/auth.log (no rsyslog, as on Raspberry Pi OS and Debian 13) the jail
+# reads the systemd journal.
+f2b_needs_journal() { [[ ! -e "$(root_path /var/log/auth.log)" ]]; }
+# Without the iptables command the bans go through nftables.
+f2b_needs_nftables() { ! command_exists iptables && command_exists nft; }
+
 fail2ban_collect() {
     local extra
     ui_ask 'CFG[F2B_MAXRETRY]' --default "$F2B_DEFAULT_MAXRETRY" valid_maxretry fail2ban.invalid_value fail2ban.prompt.maxretry "$F2B_DEFAULT_MAXRETRY" || return 1
@@ -34,7 +40,10 @@ fail2ban_render() {
     printf '# Managed by JackTools.\n[DEFAULT]\nbantime = %s\nfindtime = %s\nmaxretry = %s\n' \
         "${CFG[F2B_BANTIME]}" "${CFG[F2B_FINDTIME]}" "${CFG[F2B_MAXRETRY]}"
     printf 'ignoreip = 127.0.0.1/8 ::1%s\n' "${CFG[F2B_IGNOREIP]:+ ${CFG[F2B_IGNOREIP]}}"
+    f2b_needs_nftables && printf 'banaction = nftables\nbanaction_allports = nftables[type=allports]\n'
     printf '\n[sshd]\nenabled = true\nport = %s\n' "${CFG[SSH_PORT]:-$(ssh_current_port)}"
+    f2b_needs_journal && printf 'backend = systemd\n'
+    return 0
 }
 
 fail2ban_file_ok() { fs_file_matches "$(root_path "$F2B_JAIL_FILE")" fail2ban_render; }
@@ -44,6 +53,8 @@ fail2ban_plan() {
     apt_is_installed fail2ban || msg fail2ban.plan_install
     msg fail2ban.plan_jail "${CFG[F2B_MAXRETRY]}" "${CFG[F2B_FINDTIME]}" "${CFG[F2B_BANTIME]}"
     msg fail2ban.plan_whitelist "127.0.0.1 ::1 ${CFG[F2B_IGNOREIP]}"
+    f2b_needs_journal && msg fail2ban.plan_journal
+    return 0
 }
 
 fail2ban_apply() {

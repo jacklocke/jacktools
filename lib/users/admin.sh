@@ -6,19 +6,12 @@ set -Eeuo pipefail
 ADMIN_SHELL="/bin/bash"
 
 admin_collect() {
-    local name password confirm
+    local name
     ui_ask name valid_admin_name admin.invalid_name admin.prompt.name || return 1
     CFG[ADMIN_USER]="$name"
     user_exists "$name" && ui_info admin.exists "$name"
     ui_ask 'CFG[ADMIN_FULLNAME]' --optional valid_fullname admin.invalid_fullname admin.prompt.fullname || return 1
-    CFG[ADMIN_PASSWORD]=''
-    while true; do
-        ui_prompt_secret password admin.prompt.password || return 1
-        [[ -n "$password" ]] || break
-        ui_prompt_secret confirm admin.prompt.password_confirm || return 1
-        if [[ "$password" == "$confirm" ]]; then CFG[ADMIN_PASSWORD]="$password"; break; fi
-        ui_warn admin.password_mismatch
-    done
+    account_ask_password 'CFG[ADMIN_PASSWORD]' admin.prompt.password || return 1
     ui_ask 'CFG[ADMIN_KEY]' --optional valid_ssh_public_key admin.invalid_key admin.prompt.key || return 1
     if [[ -z "${CFG[ADMIN_PASSWORD]}" && -z "${CFG[ADMIN_KEY]}" ]] && ! user_exists "$name"; then
         ui_warn admin.no_authentication

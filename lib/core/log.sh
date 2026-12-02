@@ -5,18 +5,17 @@ set -Eeuo pipefail
 : "${JACKTOOLS_TEST_MODE:=0}"
 : "${JACKTOOLS_LOG:=/var/log/jacktools.log}"
 
+# log_target [RESULT_VAR]: path of the log (test log in test mode); printed without a variable.
 log_target() {
-    if [[ "$JACKTOOLS_TEST_MODE" == 1 ]]; then
-        printf '%s' "${JACKTOOLS_TEST_LOG:-/dev/null}"
-    else
-        printf '%s' "$JACKTOOLS_LOG"
-    fi
+    local log_target_path="$JACKTOOLS_LOG"
+    [[ "$JACKTOOLS_TEST_MODE" != 1 ]] || log_target_path="${JACKTOOLS_TEST_LOG:-/dev/null}"
+    if [[ -n "${1:-}" ]]; then printf -v "$1" '%s' "$log_target_path"; else printf '%s' "$log_target_path"; fi
 }
 
 # log_write LEVEL MESSAGE: one line per event; logging failures never stop the tool.
 log_write() {
-    local level="$1" message="$2" line target="$JACKTOOLS_LOG"
-    [[ "$JACKTOOLS_TEST_MODE" != 1 ]] || target="${JACKTOOLS_TEST_LOG:-/dev/null}"
+    local level="$1" message="$2" line target
+    log_target target
     printf -v line '%(%Y-%m-%d %H:%M:%S)T [%s] %s' -1 "$level" "${message//$'\n'/ }"
     { printf '%s\n' "$line" >>"$target"; } 2>/dev/null || true
 }

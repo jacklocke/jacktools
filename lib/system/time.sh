@@ -39,6 +39,8 @@ time_plan() {
     if [[ "$current" != "${CFG[TIMEZONE]}" ]]; then msg time.plan_zone "${current:-?}" "${CFG[TIMEZONE]}"; changes=1; fi
     if [[ "${CFG[NTP]}" == on ]] && ! time_ntp_enabled; then msg time.plan_ntp; changes=1; fi
     (( changes )) || msg steps.plan.compliant
+    if os_rtc_missing && [[ "${CFG[NTP]}" != on ]] && ! time_ntp_enabled; then msg time.plan_no_rtc; fi
+    return 0
 }
 
 time_apply() {

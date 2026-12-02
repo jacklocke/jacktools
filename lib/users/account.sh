@@ -30,7 +30,7 @@ user_groups() {
     } | awk 'NF && !seen[$0]++' | xargs
 }
 
-user_in_group() { [[ " $(user_groups "$1") " == *" $2 "* ]]; }
+user_in_group() { words_has "$(user_groups "$1")" "$2"; }
 
 # "P" when the account has a usable password (replaced in tests).
 user_password_state() { passwd -S "$1" 2>/dev/null | awk '{ print $2 }'; }
@@ -42,9 +42,11 @@ sudoers_file() { root_path "/etc/sudoers.d/90-jacktools-$1"; }
 # Syntax check of a sudoers fragment (replaced in tests).
 sudoers_valid() { visudo -cf "$1" >/dev/null 2>&1; }
 
+# Raspberry Pi Imager's fragment counts too: it gives its user sudo without password.
 account_sudo_mode() {
     if ! user_in_group "$1" sudo; then printf none
     elif [[ -f "$(sudoers_file "$1")" ]]; then printf nopasswd
+    elif grep -Eqs "^$1[[:space:]]" "$(root_path /etc/sudoers.d/010_pi-nopasswd)"; then printf nopasswd
     else printf password; fi
 }
 
@@ -71,15 +73,38 @@ account_set_sudo() {
         fs_mktemp candidate
         printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$user" >"$candidate" && chmod 0440 "$candidate" || return 1
         sudoers_valid "$candidate" || { ui_error account.sudoers_invalid; return 1; }
-        [[ -f "$file" ]] && cmp -s "$candidate" "$file" && return 0
-        mkdir -p -- "$(dirname -- "$file")" || return 1
-        backup_file "$file" "sudoers-$user" >/dev/null || return 1
-        atomic_install "$candidate" "$file" 0440
-    elif [[ -f "$file" ]]; then
-        [[ "$JACKTOOLS_DRY_RUN" == 1 ]] && return 0
-        backup_file "$file" "sudoers-$user" >/dev/null || return 1
-        rm -f -- "$file"
+        fs_write_managed "$file" "sudoers-$user" 0440 cat -- "$candidate"
+    else
+        account_remove_sudoers "$user"
     fi
+}
+
+# account_remove_sudoers USER: the JackTools NOPASSWD fragment removed, with backup.
+account_remove_sudoers() {
+    local file
+    file=$(sudoers_file "$1")
+    [[ -f "$file" && "$JACKTOOLS_DRY_RUN" != 1 ]] || return 0
+    backup_file "$file" "sudoers-$1" >/dev/null || return 1
+    rm -f -- "$file"
+}
+
+# account_ask_password RESULT_VAR FIRST_KEY [ARGS...]: secret typed twice until both match.
+# Empty first answer gives an empty password (0); EOF returns 1.
+account_ask_password() {
+    local -n account_ask_password_result="$1"
+    local account_ask_password_first account_ask_password_confirm
+    shift
+    account_ask_password_result=''
+    while true; do
+        ui_prompt_secret account_ask_password_first "$@" || return 1
+        [[ -n "$account_ask_password_first" ]] || return 0
+        ui_prompt_secret account_ask_password_confirm admin.prompt.password_confirm || return 1
+        if [[ "$account_ask_password_first" == "$account_ask_password_confirm" ]]; then
+            account_ask_password_result="$account_ask_password_first"
+            return 0
+        fi
+        ui_warn admin.password_mismatch
+    done
 }
 
 # account_ask_sudo RESULT_VAR: password|nopasswd chosen from a menu; 1 when cancelled.

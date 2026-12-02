@@ -5,7 +5,7 @@ set -Eeuo pipefail
 JOURNALD_DROPIN="/etc/systemd/journald.conf.d/99-jacktools.conf"
 JOURNALD_DEFAULT_MAX="200M"
 
-valid_journal_size() { [[ "$1" =~ ^[1-9][0-9]{0,5}[MG]$ ]]; }
+valid_journal_size() { valid_size_mg "$1"; }
 
 journald_render() { printf '# Managed by JackTools.\n[Journal]\nSystemMaxUse=%s\n' "${CFG[JOURNAL_MAX]}"; }
 
@@ -28,6 +28,8 @@ journald_plan() {
     if ! journald_dropin_ok; then msg journald.plan_max "${CFG[JOURNAL_MAX]}" "$JOURNALD_DROPIN"; changes=1; fi
     if [[ "${CFG[LOGROTATE_COMPRESS]}" == on ]] && ! logrotate_compress_enabled; then msg journald.plan_compress; changes=1; fi
     (( changes )) || msg steps.plan.compliant
+    os_sd_storage && msg journald.plan_sd
+    return 0
 }
 
 # logrotate_render SOURCE: uncomment "#compress" when present, otherwise add "compress"

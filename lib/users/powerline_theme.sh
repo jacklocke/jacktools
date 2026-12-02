@@ -64,15 +64,15 @@ pl_generated_ok() {
 
 # Install the generated colour schemes in USER's home (backup, owner the user, 0644).
 pl_apply_generated() {
-    local user="$1" dir rel base group
+    local user="$1" dir rel base owner
     base="$(user_home "$user")/.config/powerline"
-    group=$(user_primary_group "$user")
+    owner=$(custom_owner "$user")
     pl_generated dir || { ui_error customize.pl_theme.generate_failed; return 1; }
     while IFS= read -r rel; do
         cmp -s "$dir/powerline/$rel" "$base/$rel" && continue
         custom_make_dirs "$user" ".config/powerline/$rel" || return 1
-        backup_file "$base/$rel" "powerline-$user-${rel//\//_}" >/dev/null || return 1
-        atomic_install "$dir/powerline/$rel" "$base/$rel" 0644 "$user" "$group" || return 1
+        fs_write_managed --owner "$owner" "$base/$rel" "powerline-$user-${rel//\//_}" 0644 \
+            cat -- "$dir/powerline/$rel" || return 1
     done < <(pl_generated_list "$dir")
     log_write INFO "powerline colour schemes installed for $user"
 }

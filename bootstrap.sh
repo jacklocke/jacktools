@@ -198,13 +198,28 @@ bs_prepare_token() {
 
 bs_cleanup() { [[ -z "$BS_HEADER_FILE" ]] || rm -f -- "$BS_HEADER_FILE"; }
 
+# Options shared by every download (TLS, CA, token header file).
+bs_curl_options() {
+    local -n bs_curl_options_result="$1"
+    bs_curl_options_result=(-fsSL --retry 2 --connect-timeout 15 --max-time 120)
+    if (( BS_ALLOW_HTTP )); then bs_curl_options_result+=(--proto '=http,https'); else bs_curl_options_result+=(--proto '=https' --tlsv1.2); fi
+    [[ -z "$BS_CACERT" ]] || bs_curl_options_result+=(--cacert "$BS_CACERT")
+    [[ -z "$BS_HEADER_FILE" ]] || bs_curl_options_result+=(-H "@$BS_HEADER_FILE")
+}
+
 # bs_fetch URL OUTPUT
 bs_fetch() {
-    local -a options=(-fsSL --retry 2 --connect-timeout 15 --max-time 120)
-    if (( BS_ALLOW_HTTP )); then options+=(--proto '=http,https'); else options+=(--proto '=https' --tlsv1.2); fi
-    [[ -z "$BS_CACERT" ]] || options+=(--cacert "$BS_CACERT")
-    [[ -z "$BS_HEADER_FILE" ]] || options+=(-H "@$BS_HEADER_FILE")
+    local -a options
+    bs_curl_options options
     curl "${options[@]}" -o "$2" "$1"
+}
+
+# bs_fetch_many CONFIG: every "url"/"output" pair of CONFIG in one curl (one connection reused),
+# stopping at the first failure; prints the output path of each finished transfer.
+bs_fetch_many() {
+    local -a options
+    bs_curl_options options
+    curl "${options[@]}" --create-dirs --fail-early -w '%{filename_effective}\n' -K "$1"
 }
 
 bs_safe_path() { [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != *..* && "$1" != /* ]]; }
@@ -232,23 +247,37 @@ bs_prepare_target() {
 }
 
 bs_download() {
-    local rel destination count
+    local rel finished config count=0 rc=0
     local -a files
     bs_prepare_target
     printf 'Sorgente: %s\n' "$JACKTOOLS_SOURCE"
     bs_fetch "$BS_BASE_URL/MANIFEST" "$TARGET_DIR/MANIFEST" || bs_die "download fallito: $BS_BASE_URL/MANIFEST"
     mapfile -t files < <(grep -vE '^[[:space:]]*(#|$)' "$TARGET_DIR/MANIFEST")
     (( ${#files[@]} > 0 )) || bs_die "MANIFEST vuoto."
-    count=0
+    # Every path is checked before anything is downloaded.
+    for rel in "${files[@]}"; do bs_safe_path "$rel" || bs_die "percorso non sicuro nel MANIFEST: $rel"; done
+    # One curl for all files (safe paths and a validated URL: nothing to escape in the config).
+    config="$TARGET_DIR/.curl-config"
     for rel in "${files[@]}"; do
-        bs_progress "$count" "${#files[@]}" "$rel"
-        bs_safe_path "$rel" || bs_die "percorso non sicuro nel MANIFEST: $rel"
-        destination="$TARGET_DIR/$rel"
-        mkdir -p -- "$(dirname -- "$destination")"
-        bs_fetch "$BS_BASE_URL/$rel" "$destination.download" || bs_die "download fallito: $BS_BASE_URL/$rel"
-        bs_check_file "$rel" "$destination.download"
-        mv -f -- "$destination.download" "$destination"
+        printf 'url = "%s/%s"\noutput = "%s/%s.download"\n' "$BS_BASE_URL" "$rel" "$TARGET_DIR" "$rel"
+    done >"$config"
+    bs_progress 0 "${#files[@]}" "${files[0]}"
+    while IFS= read -r finished; do
+        [[ -s "$finished" ]] || continue
         (( ++count ))
+        (( count < ${#files[@]} )) && bs_progress "$count" "${#files[@]}" "${files[$count]}"
+    done < <(bs_fetch_many "$config")
+    wait "$!" || rc=$?
+    rm -f -- "$config"
+    if (( rc != 0 )); then
+        for rel in "${files[@]}"; do
+            [[ -s "$TARGET_DIR/$rel.download" ]] || bs_die "download fallito: $BS_BASE_URL/$rel"
+        done
+        bs_die "download fallito (curl $rc)."
+    fi
+    for rel in "${files[@]}"; do
+        bs_check_file "$rel" "$TARGET_DIR/$rel.download"
+        mv -f -- "$TARGET_DIR/$rel.download" "$TARGET_DIR/$rel"
     done
     bs_progress_end
     chmod -R go-rwx "$TARGET_DIR"
@@ -278,5 +307,5 @@ bs_main() {
     exit "$rc"
 }
 
-# Sourcing this file defines the functions without running them.
+# Sourced by the tests: only run when executed.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then bs_main "$@"; fi

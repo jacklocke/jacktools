@@ -12,7 +12,7 @@ maint_user_add_key() {
 }
 
 maint_user_sudo() {
-    local user="$1" choice file
+    local user="$1" choice
     local -a modes=("$(msg_get admin.sudo.password)" "$(msg_get admin.sudo.nopasswd)" "$(msg_get maint.users.sudo_revoke)")
     msg maint.users.sudo_current "$user" "$(account_sudo_mode "$user")"
     ui_menu choice admin.sudo.title modes || return 0
@@ -24,8 +24,7 @@ maint_user_sudo() {
             if ! maint_other_admin "$user"; then ui_error maint.users.revoke_last; return 0; fi
             ui_confirm maint.users.confirm_revoke "$user" || return 0
             if user_in_group "$user" sudo; then run gpasswd -d "$user" sudo >/dev/null || return 0; fi
-            file=$(sudoers_file "$user")
-            if [[ -f "$file" && "$JACKTOOLS_DRY_RUN" != 1 ]]; then backup_file "$file" "sudoers-$user" >/dev/null && rm -f -- "$file"; fi
+            account_remove_sudoers "$user" || return 0
             ui_info maint.users.sudo_revoked "$user"
             ;;
     esac
@@ -73,15 +72,10 @@ maint_users_list() {
 
 # New password typed twice; optionally expired so the user must change it at next login.
 maint_user_password() {
-    local user="$1" password confirm
+    local user="$1" password
     [[ "$user" != root ]] || ui_warn maint.users.root_password
-    while true; do
-        ui_prompt_secret password maint.users.prompt_password "$user" || return 0
-        [[ -n "$password" ]] || return 0
-        ui_prompt_secret confirm admin.prompt.password_confirm || return 0
-        [[ "$password" == "$confirm" ]] && break
-        ui_warn admin.password_mismatch
-    done
+    account_ask_password password maint.users.prompt_password "$user" || return 0
+    [[ -n "$password" ]] || return 0
     ui_confirm maint.users.confirm_password "$user" || return 0
     # Here-string, not a pipe: the secret never appears in arguments or process lists.
     run chpasswd <<<"$user:$password" || { ui_error admin.password_failed; return 0; }
@@ -91,33 +85,19 @@ maint_user_password() {
 }
 
 maint_users_manage() {
-    local -a users actions
-    local choice action user
+    local -a users
+    local choice user
     mapfile -t users < <(users_discover)
     users+=(root)
-    actions=("$(msg_get maint.users.add_key)" "$(msg_get maint.users.sudo)" "$(msg_get maint.users.password)" "$(msg_get maint.users.reapply)")
     while ui_menu choice maint.users.title users; do
         user=${users[$choice]}
-        while ui_menu action maint.users.actions_title actions; do
-            case "$action" in
-                0) maint_do maint_user_add_key "$user" ;;
-                1) maint_do maint_user_sudo "$user" ;;
-                2) maint_do maint_user_password "$user" ;;
-                3) maint_do run_single_step customize ;;
-            esac
-        done
+        maint_submenu maint.users.actions_title \
+            "maint.users.add_key|maint_user_add_key $user" "maint.users.sudo|maint_user_sudo $user" \
+            "maint.users.password|maint_user_password $user" "maint.users.reapply|run_single_step customize"
     done
     return 0
 }
 
 maint_users_menu() {
-    local choice
-    local -a items=("$(msg_get maint.users.list)" "$(msg_get maint.users.manage)")
-    while ui_menu choice maint.users.menu_title items; do
-        case "$choice" in
-            0) maint_do maint_users_list ;;
-            1) maint_do maint_users_manage ;;
-        esac
-    done
-    return 0
+    maint_submenu maint.users.menu_title "maint.users.list|maint_users_list" "maint.users.manage|maint_users_manage"
 }

@@ -87,19 +87,6 @@ maint_fw_iptables() {
 }
 
 maint_fw_menu() {
-    local choice
-    local -a items=(
-        "$(msg_get maint.fw.show)" "$(msg_get maint.fw.add)" "$(msg_get maint.fw.delete)"
-        "$(msg_get maint.fw.toggle)" "$(msg_get maint.fw.iptables)"
-    )
-    while ui_menu choice maint.fw.title items; do
-        case "$choice" in
-            0) maint_do maint_fw_show ;;
-            1) maint_do maint_fw_add ;;
-            2) maint_do maint_fw_delete ;;
-            3) maint_do maint_fw_toggle ;;
-            4) maint_do maint_fw_iptables ;;
-        esac
-    done
-    return 0
+    maint_submenu maint.fw.title "maint.fw.show|maint_fw_show" "maint.fw.add|maint_fw_add" \
+        "maint.fw.delete|maint_fw_delete" "maint.fw.toggle|maint_fw_toggle" "maint.fw.iptables|maint_fw_iptables"
 }

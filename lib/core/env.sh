@@ -11,12 +11,12 @@ ENV_VIRT_KIND="bare"
 ENV_SSH_CLIENT_IP=""
 ENV_OPERATOR=""
 
-readonly ENV_MIN_UBUNTU="22.04"
 readonly ENV_MIN_FREE_KB=102400
 
 # os-release is parsed, not sourced.
 env_read_os_release() {
     local file key value
+    ENV_OS_ID="" ENV_OS_VERSION_ID="" ENV_OS_PRETTY="" ENV_OS_CODENAME=""
     file=$(root_path /etc/os-release)
     [[ -r "$file" ]] || return 1
     while IFS='=' read -r key value || [[ -n "$key" ]]; do
@@ -45,8 +45,6 @@ version_ge() {
     done
     return 0
 }
-
-env_os_supported() { [[ "$ENV_OS_ID" == ubuntu ]] && version_ge "$ENV_OS_VERSION_ID" "$ENV_MIN_UBUNTU"; }
 
 # Virtualization as reported by systemd-detect-virt (overridable in tests).
 env_detect_virt() {
@@ -82,13 +80,9 @@ env_is_ssh_session() { [[ -n "$ENV_SSH_CLIENT_IP" || -n ${SSH_TTY:-} ]]; }
 env_detect() {
     ENV_OPERATOR="${SUDO_USER:-${USER:-root}}"
     env_read_os_release || true
+    os_detect
     env_detect_virt
     env_detect_ssh
-}
-
-apt_locked() {
-    command_exists fuser || return 1
-    fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1
 }
 
 # preflight_base: checks every command needs; returns 1 after reporting the first problem.
@@ -96,7 +90,7 @@ preflight_base() {
     local available_kb
     if [[ "$JACKTOOLS_TEST_MODE" != 1 && ${EUID} -ne 0 ]]; then ui_error env.not_root; return 1; fi
     if [[ -z "$ENV_OS_ID" ]]; then ui_error env.no_os_release; return 1; fi
-    if ! env_os_supported; then ui_error env.unsupported_os "${ENV_OS_PRETTY:-$ENV_OS_ID}" "$ENV_MIN_UBUNTU"; return 1; fi
+    os_check || return 1
     if [[ ! -d "$(root_path /run/systemd/system)" ]]; then ui_error env.no_systemd; return 1; fi
     if [[ "$JACKTOOLS_TEST_MODE" != 1 ]]; then
         command_exists apt-get || { ui_error env.no_apt; return 1; }

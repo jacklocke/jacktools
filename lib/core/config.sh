@@ -6,7 +6,6 @@ set -Eeuo pipefail
 
 JT_CONFIG_MODE=0
 JT_ASSUME_YES=0
-# Keys the export writes commented out (server-specific values).
 
 # Key -> validator. "list:<fn>" checks every space-separated item; "enum:a|b" fixed values.
 declare -gA CONFIG_VALIDATOR=(
@@ -81,7 +80,7 @@ valid_admin_name() { valid_username "$1" && [[ "$1" != root ]]; }
 valid_fullname() { [[ "$1" != *:* && ! "$1" =~ [[:cntrl:]] ]] && (( ${#1} <= 64 )); }
 valid_custom_user() { valid_username "$1"; }
 valid_module_id() { [[ "$1" =~ ^[a-z0-9-]+$ ]]; }
-valid_extra_id() { [[ " ${CUSTOM_EXTRAS[*]} " == *" $1 "* ]]; }
+valid_extra_id() { words_has "${CUSTOM_EXTRAS[*]}" "$1"; }
 valid_banner_name() { [[ "$1" == none || "$1" == custom ]] || { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] && [[ -f "$(banner_file "$1")" ]]; }; }
 valid_unattended_reboot() { [[ "$1" == no ]] || valid_reboot_time "$1"; }
 
@@ -100,7 +99,7 @@ config_validate() {
             for item in $value; do "${rule#list:}" "$item" || return 1; done
             return 0
             ;;
-        *) [[ -z "$value" && " ${CONFIG_OPTIONAL[*]} " == *" $key "* ]] || "$rule" "$value" ;;
+        *) { [[ -z "$value" ]] && words_has "${CONFIG_OPTIONAL[*]}" "$key"; } || "$rule" "$value" ;;
     esac
 }
 
@@ -155,8 +154,8 @@ config_check_step() {
             for user in ${CFG[CUSTOM_USERS]}; do
                 [[ -v "CFG[CUSTOM_MODULES:$user]" ]] || { config_need "$id" "CUSTOM_MODULES:$user"; return 1; }
                 extras=" ${CFG["CUSTOM_EXTRAS:$user"]:-} "
-                if [[ "$extras" == *" ssh_key "* && -z "${CFG["CUSTOM_KEY:$user"]:-}" ]]; then config_need "$id" "CUSTOM_KEY:$user"; return 1; fi
-                if [[ "$extras" == *" sudo "* && -z "${CFG["CUSTOM_SUDO:$user"]:-}" ]]; then config_need "$id" "CUSTOM_SUDO:$user"; return 1; fi
+                if words_has "$extras" ssh_key && [[ -z "${CFG["CUSTOM_KEY:$user"]:-}" ]]; then config_need "$id" "CUSTOM_KEY:$user"; return 1; fi
+                if words_has "$extras" sudo && [[ -z "${CFG["CUSTOM_SUDO:$user"]:-}" ]]; then config_need "$id" "CUSTOM_SUDO:$user"; return 1; fi
             done
             if [[ "${CFG[BANNER]}" == custom && -z "${CFG[BANNER_TEXT]:-}" ]]; then config_need "$id" BANNER_TEXT; return 1; fi
             if custom_any_module powerline-theme && [[ -z "${CFG[PL_THEME]:-}" ]]; then config_need "$id" PL_THEME; return 1; fi
@@ -193,4 +192,5 @@ config_write() {
     } >"$output"
 }
 
+# Keys the export writes commented out (server-specific values).
 declare -gA CONFIG_COMMENTED=()

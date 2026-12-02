@@ -28,8 +28,6 @@ state_set() {
     log_write INFO "state $name: $code"
 }
 
-state_get() { printf '%s' "${STATE_STATUS[$1]:-}"; }
-
 state_flag() {
     local flag="$1" name
     for name in "${STATE_FLAG_NAMES[@]}"; do

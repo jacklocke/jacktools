@@ -119,17 +119,6 @@ maint_ssh_forwarding() {
 }
 
 maint_ssh_menu() {
-    local choice
-    local -a items=(
-        "$(msg_get maint.ssh.show)" "$(msg_get maint.ssh.session)" "$(msg_get maint.ssh.forwarding)" "$(msg_get maint.ssh.access)"
-    )
-    while ui_menu choice maint.ssh.title items; do
-        case "$choice" in
-            0) maint_do maint_ssh_show ;;
-            1) maint_do maint_ssh_session ;;
-            2) maint_do maint_ssh_forwarding ;;
-            3) maint_do run_single_step ssh ;;
-        esac
-    done
-    return 0
+    maint_submenu maint.ssh.title "maint.ssh.show|maint_ssh_show" "maint.ssh.session|maint_ssh_session" \
+        "maint.ssh.forwarding|maint_ssh_forwarding" "maint.ssh.access|run_single_step ssh"
 }

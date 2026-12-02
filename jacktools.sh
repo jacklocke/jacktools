@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly JACKTOOLS_VERSION="2.0.0-dev"
+readonly JACKTOOLS_VERSION="2.2.1"
 JACKTOOLS_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly JACKTOOLS_DIR
 
 # Load order matters: core first, then steps in the order they run inside each phase.
 JACKTOOLS_LIBRARIES=(
-    core/log core/msg core/ui core/exec core/fs core/validate core/state core/env core/steps core/cleanup core/config
-    system/hostname system/locale system/time system/network system/swap system/journald system/motd
+    core/log core/msg core/ui core/exec core/fs core/validate core/state core/env core/os core/steps core/cleanup core/config
+    system/hostname system/locale system/time system/network_nm system/network system/swap system/journald system/motd
     install/apt install/docker install/unattended
     users/account users/admin users/powerline_theme users/customize users/remove_ubuntu
     security/ssh security/ufw security/fail2ban
@@ -176,7 +176,7 @@ main() {
     fs_mktemp JT_CACHE_DIR -d
     env_detect
     preflight_base || exit 1
-    log_write INFO "JackTools $JACKTOOLS_VERSION, source: ${JACKTOOLS_SOURCE:-local}"
+    log_write INFO "JackTools $JACKTOOLS_VERSION, source: ${JACKTOOLS_SOURCE:-local}, system: $OS_PROFILE ${ENV_OS_VERSION_ID} ${OS_ARCH}"
     if [[ "$JT_CONFIG_MODE" == 1 ]]; then config_load "$MAIN_CONFIG_FILE" || exit 1; fi
     # The read-only status report needs no disclaimer; --yes accepts it explicitly.
     if [[ "$MAIN_COMMAND" != status && "$JT_ASSUME_YES" != 1 ]]; then ui_disclaimer || return 0; fi

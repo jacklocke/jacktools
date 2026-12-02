@@ -26,13 +26,24 @@ export_time() {
     if time_ntp_enabled; then CFG[NTP]=on; else CFG[NTP]=keep; fi
 }
 
+# Interface of the default route (replaced in tests).
+export_default_iface() { ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'; }
+
 # Network settings are tied to this machine: exported as commented reference only.
 export_network() {
     local file key value
     local -a files
     files=("$(root_path /etc/netplan)"/99-jacktools-*.yaml)
     file=${files[0]}
-    [[ -f "$file" ]] || return 1
+    if [[ ! -f "$file" ]]; then
+        # NetworkManager: the profile active on the interface of the default route.
+        nm_running || return 1
+        value=$(export_default_iface)
+        [[ -n "$value" ]] || return 1
+        network_nm_export "$value" || return 1
+        for key in NET_IFACE NET_MODE NET_CIDR NET_GATEWAY NET_DNS NET_SEARCH; do CONFIG_COMMENTED["$key"]=1; done
+        return 1
+    fi
     value=${file##*/99-jacktools-}; CFG[NET_IFACE]=${value%.yaml}
     if grep -q 'dhcp4: true' "$file"; then
         if grep -q 'use-dns: false' "$file"; then CFG[NET_MODE]=dhcp-dns; else CFG[NET_MODE]=dhcp; fi
@@ -126,7 +137,7 @@ export_customize() {
         if [[ -n "$line" ]] && valid_banner_name "$line"; then CFG[BANNER]="$line"; fi
         line=$(sed -n "s/^# jacktools-banner-text: \(.*\)$/\1/p" "$bashrc" | head -1)
         if [[ -n "$line" ]] && valid_banner_text "$line"; then CFG[BANNER]=custom; CFG[BANNER_TEXT]="$line"; fi
-        if [[ " $modules " == *" powerline-theme "* && -z "${CFG[PL_THEME]:-}" ]]; then
+        if words_has "$modules" powerline-theme && [[ -z "${CFG[PL_THEME]:-}" ]]; then
             line=$(pl_installed_theme "$user")
             if [[ -n "$line" ]] && valid_pl_theme "$line"; then CFG[PL_THEME]="$line"; else CFG[PL_THEME]="$PL_THEME_DEFAULT"; fi
         fi
@@ -164,7 +175,7 @@ export_fail2ban() {
     export_ssh >/dev/null 2>&1 || true
 }
 
-export_remove_ubuntu() { return 1; }
+# remove_ubuntu has no export_ function on purpose: the removal is never exported.
 
 # export_collect: fill CFG and CFG[STEPS] from this server.
 export_collect() {
@@ -182,8 +193,8 @@ export_collect() {
 export_command() {
     local file="$1"
     if [[ -n "${JACKTOOLS_BOOTSTRAP_URL:-}" ]]; then
-        printf 'curl -fsSL %s -o /tmp/jacktools-bootstrap.sh && sudo bash /tmp/jacktools-bootstrap.sh %s -- all --config %s\n' \
-            "$JACKTOOLS_BOOTSTRAP_URL" "${JACKTOOLS_SOURCE_ARGS:-}" "$file"
+        printf 'curl -fsSL %s -o %s && sudo bash %s %s -- all --config %s\n' "$JACKTOOLS_BOOTSTRAP_URL" \
+            "$CLEANUP_BOOTSTRAP" "$CLEANUP_BOOTSTRAP" "${JACKTOOLS_SOURCE_ARGS:-}" "$file"
     else
         printf 'sudo bash jacktools.sh all --config %s\n' "$file"
     fi

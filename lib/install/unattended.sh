@@ -16,6 +16,11 @@ unattended_render_periodic() {
 unattended_render_jacktools() {
     printf '// Managed by JackTools.\n'
     printf 'Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";\n'
+    if os_rpi_origin; then
+        # Kernel and firmware of the Raspberry Pi come from its own archive.
+        # shellcheck disable=SC2016 # ${distro_codename} is expanded by unattended-upgrades.
+        printf 'Unattended-Upgrade::Origins-Pattern {\n    "origin=Raspberry Pi Foundation,codename=${distro_codename},label=Raspberry Pi Foundation";\n};\n'
+    fi
     if [[ "${CFG[UNATTENDED_REBOOT]}" == no ]]; then
         printf 'Unattended-Upgrade::Automatic-Reboot "false";\n'
     else
@@ -45,6 +50,8 @@ unattended_plan() {
     apt_is_installed unattended-upgrades || msg unattended.plan_install
     msg unattended.plan_files "$UNATTENDED_PERIODIC" "$UNATTENDED_JACKTOOLS"
     if [[ "${CFG[UNATTENDED_REBOOT]}" == no ]]; then msg unattended.plan_no_reboot; else msg unattended.plan_reboot "${CFG[UNATTENDED_REBOOT]}"; fi
+    os_rpi_origin && msg unattended.plan_rpi
+    return 0
 }
 
 unattended_apply() {

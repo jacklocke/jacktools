@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Step "network": Netplan DHCP / DHCP with custom DNS / static IPv4 on one interface.
-# Applied with `netplan try` (automatic rollback on timeout), a connectivity check and,
-# on any failure, restoration of the whole previous /etc/netplan directory.
+# Step "network": DHCP / DHCP with custom DNS / static IPv4 on one interface.
+# Two backends, chosen from the real state of the interface (network_backend):
+#   netplan  file 99-jacktools-<if>.yaml, applied with `netplan try` (automatic rollback on
+#            timeout), a connectivity check and, on any failure, restoration of /etc/netplan;
+#   nm       NetworkManager manages the interface: lib/system/network_nm.sh.
 set -Eeuo pipefail
 
 NETWORK_MODES=(dhcp dhcp-dns static)
@@ -42,17 +44,52 @@ network_all_interfaces() {
     return 0
 }
 
+network_iface_is_wireless() { [[ -d "$(root_path /sys/class/net)/$1/wireless" ]]; }
+
+# network_backend: "nm" when NetworkManager is running and manages the chosen interface
+# (read once per run and interface: it does not change while JackTools runs).
+network_backend_detect() {
+    if nm_running && nm_device_managed "$1"; then printf nm; else printf netplan; fi
+}
+network_backend() { cache_get "net-backend-${CFG[NET_IFACE]}" network_backend_detect "${CFG[NET_IFACE]}"; }
+
+# network_iface_check: the chosen interface can be configured by its backend (also for
+# --config, where no question is asked).
+network_iface_check() {
+    if [[ "$(network_backend)" == nm ]]; then
+        msg network.backend_nm
+        network_nm_collect_check
+    elif network_iface_is_wireless "${CFG[NET_IFACE]}"; then
+        ui_error network.wifi_netplan "${CFG[NET_IFACE]}"
+        return 1
+    fi
+}
+
+network_config_prepare() { network_iface_check; }
+
+# network_iface_label IF: interface with its kind (cable or Wi-Fi, with the network name).
+network_iface_label() {
+    local uuid ssid=''
+    if ! network_iface_is_physical "$1"; then printf '%s' "$1"; return 0; fi
+    if ! network_iface_is_wireless "$1"; then msg_get network.iface_cable "$1"; return 0; fi
+    if nm_running; then
+        uuid=$(nm_active_uuid "$1")
+        [[ -z "$uuid" ]] || ssid=$(nm_ssid "$uuid")
+    fi
+    if [[ -n "$ssid" ]]; then msg_get network.iface_wifi_ssid "$1" "$ssid"; else msg_get network.iface_wifi "$1"; fi
+}
+
 network_managed_file() { printf '%s' "$(root_path /etc/netplan)/99-jacktools-${CFG[NET_IFACE]}.yaml"; }
 
 # network_yaml_list "a, b": ["a", "b"]
 network_yaml_list() {
     local item first=1
     local -a items
-    IFS=, read -r -a items <<<"$1"
+    IFS=, read -r -a items <<<"$(list_compact "$1")"
     printf '['
     for item in "${items[@]}"; do
         (( first )) || printf ', '
-        printf '"%s"' "${item//[[:space:]]/}"
+        printf '"%s"' "$item"
         first=0
     done
     printf ']'
@@ -76,8 +113,8 @@ network_render() {
 }
 
 network_collect() {
-    local -a interfaces modes
-    local choice
+    local -a interfaces modes labels=()
+    local choice name
     mapfile -t interfaces < <(network_interfaces)
     if (( ${#interfaces[@]} == 0 )); then ui_error network.no_interfaces "$(network_all_interfaces)"; return 1; fi
     network_iface_is_physical "${interfaces[0]}" || ui_warn network.virtual_interfaces
@@ -85,9 +122,11 @@ network_collect() {
         CFG[NET_IFACE]="${interfaces[0]}"
         msg network.single_interface "${CFG[NET_IFACE]}"
     else
-        ui_menu choice network.interface.title interfaces ui.menu.cancel || return 1
+        for name in "${interfaces[@]}"; do labels+=("$(network_iface_label "$name")"); done
+        ui_menu choice network.interface.title labels ui.menu.cancel || return 1
         CFG[NET_IFACE]="${interfaces[$choice]}"
     fi
+    network_iface_check || return 1
     modes=("$(msg_get network.mode.dhcp)" "$(msg_get network.mode.dhcp_dns)" "$(msg_get network.mode.static)")
     ui_menu choice network.mode.title modes ui.menu.cancel || return 1
     CFG[NET_MODE]="${NETWORK_MODES[$choice]}"
@@ -104,6 +143,7 @@ network_collect() {
 }
 
 network_plan() {
+    if [[ "$(network_backend)" == nm ]]; then network_nm_plan; return; fi
     if network_verify; then
         msg steps.plan.compliant
         return 0
@@ -162,6 +202,7 @@ network_confirm_connectivity() {
 
 network_apply() {
     local netplan_dir backup_dir file candidate timeout
+    if [[ "$(network_backend)" == nm ]]; then network_nm_apply; return; fi
     netplan_dir=$(root_path /etc/netplan)
     file=$(network_managed_file)
     fs_mktemp candidate
@@ -205,12 +246,19 @@ network_verify_live() {
         ip -4 route show default dev "$iface" | grep -q '^default' || return 1
     fi
     [[ "${CFG[NET_MODE]}" == dhcp ]] && return 0
-    command_exists resolvectl || return 0
     IFS=, read -r -a items <<<"${CFG[NET_DNS]}"
+    if [[ "$(network_backend)" == nm ]]; then
+        for item in "${items[@]}"; do nm_live_dns "$iface" | grep -Fwq -- "${item//[[:space:]]/}" || return 1; done
+        return 0
+    fi
+    command_exists resolvectl || return 0
     for item in "${items[@]}"; do resolvectl dns "$iface" | grep -Fwq -- "${item//[[:space:]]/}" || return 1; done
     return 0
 }
 
-network_verify() { fs_file_matches "$(network_managed_file)" network_render; }
+network_verify() {
+    if [[ "$(network_backend)" == nm ]]; then network_nm_verify; return; fi
+    fs_file_matches "$(network_managed_file)" network_render
+}
 
 step_register network step.network system 0 container

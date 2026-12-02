@@ -14,9 +14,11 @@ sshd_binary() {
     command -v sshd 2>/dev/null
 }
 
-ssh_service_name() {
+ssh_service_detect() {
     if systemctl list-unit-files ssh.service >/dev/null 2>&1; then printf ssh; else printf sshd; fi
 }
+# Unit name (ssh on Debian/Ubuntu, sshd elsewhere), read once per run.
+ssh_service_name() { cache_get ssh-service ssh_service_detect; }
 
 # Lowercase "keyword values" lines of the effective configuration (replaced in tests).
 sshd_effective_config() {
@@ -66,11 +68,14 @@ ssh_user_permitted() {
     return 0
 }
 
+SSH_USERS_BEGIN="# >>> JACKTOOLS USERS >>>"
+SSH_USERS_END="# <<< JACKTOOLS USERS <<<"
+
 ssh_managed_allow_users() {
     local file
     file=$(root_path "$SSH_MANAGED_FILE")
     [[ -r "$file" ]] || return 0
-    awk '/^# >>> JACKTOOLS USERS >>>$/ { on = 1; next } /^# <<< JACKTOOLS USERS <<<$/ { on = 0 }
+    awk -v b="$SSH_USERS_BEGIN" -v e="$SSH_USERS_END" '$0 == b { on = 1; next } $0 == e { on = 0 }
          on && /^AllowUsers / { $1 = ""; sub(/^ /, ""); print }' "$file"
 }
 
@@ -123,19 +128,17 @@ ssh_dropin_restore() {
 
 # When an AllowUsers policy exists, add USER to the JackTools-managed list.
 ssh_allow_user() {
-    local user="$1" file source candidate current updated
+    local user="$1" file block candidate current updated
     [[ -n "$(ssh_policy_values allowusers)" ]] || return 0
     current=$(ssh_managed_allow_users)
-    [[ " $current " == *" $user "* ]] && return 0
+    words_has "$current" "$user" && return 0
     updated=$(printf '%s\n%s\n' "$current" "$user" | xargs -n1 | sort -u | xargs)
     file=$(root_path "$SSH_MANAGED_FILE")
-    source=/dev/null
-    [[ -e "$file" ]] && source="$file"
+    fs_mktemp block
     fs_mktemp candidate
-    {
-        awk '/^# >>> JACKTOOLS USERS >>>$/ { skip = 1; next } /^# <<< JACKTOOLS USERS <<<$/ { skip = 0; next } !skip' "$source"
-        printf '# >>> JACKTOOLS USERS >>>\nAllowUsers %s\n# <<< JACKTOOLS USERS <<<\n' "$updated"
-    } >"$candidate" || return 1
+    printf 'AllowUsers %s\n' "$updated" >"$block" || return 1
+    managed_block_render "$file" "$SSH_USERS_BEGIN" "$SSH_USERS_END" "$block" "$candidate" ||
+        { ui_error ssh.users_block_invalid "$file"; return 1; }
     # shellcheck disable=SC2086 # $updated is a list of validated user names.
     ssh_dropin_install "$file" sshd-jacktools 0600 "$candidate" '' '' $updated
 }

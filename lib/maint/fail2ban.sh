@@ -20,6 +20,16 @@ f2b_banned() {
     sed -n 's/.*Banned IP list:[[:space:]]*//p' <<<"$out" | xargs
 }
 
+# f2b_banned_all: "jail ip" lines for every jail in F2B_JAILS (after f2b_available).
+f2b_banned_all() {
+    local jail ip banned
+    for jail in $F2B_JAILS; do
+        banned=$(f2b_banned "$jail") || banned=''
+        for ip in $banned; do printf '%s %s\n' "$jail" "$ip"; done
+    done
+    return 0
+}
+
 # f2b_available: fail2ban answers and has jails; F2B_JAILS holds them for the caller.
 F2B_JAILS=''
 f2b_available() {
@@ -40,13 +50,10 @@ maint_f2b_list() {
 }
 
 maint_f2b_unban_one() {
-    local jail ip choice banned
+    local jail ip choice
     local -a labels=() jails=() ips=()
     f2b_available || return 0
-    for jail in $F2B_JAILS; do
-        banned=$(f2b_banned "$jail") || banned=''
-        for ip in $banned; do labels+=("$ip ($jail)"); jails+=("$jail"); ips+=("$ip"); done
-    done
+    while read -r jail ip; do labels+=("$ip ($jail)"); jails+=("$jail"); ips+=("$ip"); done < <(f2b_banned_all)
     if (( ${#labels[@]} == 0 )); then ui_info maint.f2b.nothing_banned; return 0; fi
     ui_menu choice maint.f2b.unban_title labels || return 0
     ui_confirm maint.f2b.confirm_unban "${ips[$choice]}" "${jails[$choice]}" || return 0
@@ -122,10 +129,9 @@ maint_f2b_search() {
     f2b_available || return 0
     ui_prompt ip maint.f2b.search_prompt || return 0
     [[ -n "$ip" ]] || return 0
-    for jail in $F2B_JAILS; do
-        banned=$(f2b_banned "$jail") || banned=''
-        if [[ " $banned " == *" $ip "* ]]; then msg maint.f2b.search_banned "$ip" "$jail"; found=1; fi
-    done
+    while read -r jail banned; do
+        if [[ "$banned" == "$ip" ]]; then msg maint.f2b.search_banned "$ip" "$jail"; found=1; fi
+    done < <(f2b_banned_all)
     (( found )) || msg maint.f2b.search_free "$ip"
 }
 
@@ -141,7 +147,7 @@ maint_f2b_ban() {
         return 0
     fi
     maint_f2b_load >/dev/null 2>&1 || true
-    if [[ " ${CFG[F2B_IGNOREIP]:-} 127.0.0.1 ::1 " == *" $ip "* ]]; then ui_error maint.f2b.ban_whitelisted "$ip"; return 0; fi
+    if words_has "${CFG[F2B_IGNOREIP]:-} 127.0.0.1 ::1" "$ip"; then ui_error maint.f2b.ban_whitelisted "$ip"; return 0; fi
     jail=${jails[0]}
     if (( ${#jails[@]} > 1 )); then
         ui_menu choice maint.f2b.jail_title jails || return 0
@@ -159,24 +165,8 @@ maint_f2b_log() {
 }
 
 maint_f2b_menu() {
-    local choice
-    local -a items=(
-        "$(msg_get maint.f2b.status)" "$(msg_get maint.f2b.list)" "$(msg_get maint.f2b.search)" "$(msg_get maint.f2b.ban)"
-        "$(msg_get maint.f2b.unban)" "$(msg_get maint.f2b.unban_all)" "$(msg_get maint.f2b.whitelist)"
-        "$(msg_get maint.f2b.log)" "$(msg_get maint.f2b.params)"
-    )
-    while ui_menu choice maint.f2b.title items; do
-        case "$choice" in
-            0) maint_do maint_f2b_status ;;
-            1) maint_do maint_f2b_list ;;
-            2) maint_do maint_f2b_search ;;
-            3) maint_do maint_f2b_ban ;;
-            4) maint_do maint_f2b_unban_one ;;
-            5) maint_do maint_f2b_unban_all ;;
-            6) maint_do maint_f2b_whitelist ;;
-            7) maint_do maint_f2b_log ;;
-            8) maint_do run_single_step fail2ban ;;
-        esac
-    done
-    return 0
+    maint_submenu maint.f2b.title \
+        "maint.f2b.status|maint_f2b_status" "maint.f2b.list|maint_f2b_list" "maint.f2b.search|maint_f2b_search" \
+        "maint.f2b.ban|maint_f2b_ban" "maint.f2b.unban|maint_f2b_unban_one" "maint.f2b.unban_all|maint_f2b_unban_all" \
+        "maint.f2b.whitelist|maint_f2b_whitelist" "maint.f2b.log|maint_f2b_log" "maint.f2b.params|run_single_step fail2ban"
 }

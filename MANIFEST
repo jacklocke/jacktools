@@ -8,6 +8,7 @@ lib/core/fs.sh
 lib/core/validate.sh
 lib/core/state.sh
 lib/core/env.sh
+lib/core/os.sh
 messages/it.sh
 assets/header.txt
 assets/disclaimer.txt
@@ -16,6 +17,7 @@ lib/system/hostname.sh
 lib/system/locale.sh
 lib/system/time.sh
 lib/system/network.sh
+lib/system/network_nm.sh
 lib/system/swap.sh
 lib/system/journald.sh
 lib/system/motd.sh

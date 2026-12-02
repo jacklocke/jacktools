@@ -67,6 +67,12 @@ ipv4_in_cidr() {
     (( ($(ipv4_to_int "$ip") & mask) == ($(ipv4_to_int "$net") & mask) ))
 }
 
+# Sizes like 512M or 2G (journald limits, swap file).
+valid_size_mg() { [[ "$1" =~ ^[1-9][0-9]{0,5}[MG]$ ]]; }
+
+# list_compact "a, b": "a,b" (comma-separated lists as typed, blanks removed).
+list_compact() { printf '%s' "${1//[[:space:]]/}"; }
+
 valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
 
 valid_package_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; }
@@ -95,6 +101,9 @@ valid_ssh_public_key() {
 
 # Hostname, IPv4 or domain accepted as ping/connectivity target.
 valid_host_target() { valid_ipv4 "$1" || valid_hostname "$1" || valid_domain "$1"; }
+
+# words_has LIST WORD: WORD is one of the space-separated words of LIST.
+words_has() { [[ " $1 " == *" $2 "* ]]; }
 
 # words_add VAR WORD...: append each WORD to the space-separated list in VAR (a variable or an
 # array element such as CFG[KEY]), once.

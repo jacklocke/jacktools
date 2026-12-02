@@ -1,6 +1,6 @@
 # JackTools 2.2.1
 
-Prepara e mantiene un **Ubuntu Server 22.04+** da un menu in Bash: sistema, programmi, utenti, sicurezza e manutenzione.
+Prepara e mantiene un **Ubuntu Server 22.04+** o un **Raspberry Pi OS 64 bit (Debian 13 trixie)** da un menu in Bash: sistema, programmi, utenti, sicurezza e manutenzione.
 Prima di cambiare qualcosa mostra il riepilogo e chiede conferma. Fa sempre un backup e, se qualcosa va storto, torna indietro.
 Comandi e scorciatoie da terminale (tmux, copia e incolla, alias): [`README-CLI.md`](README-CLI.md).
 
@@ -73,11 +73,29 @@ Opzioni:
 
 **Prima di usarlo da remoto:** tenere a portata di mano la console del server. Per rete e SSH JackTools chiede di confermare che la connessione funzioni ancora; se non arriva conferma, ripristina la configurazione precedente.
 
+## Sistemi supportati
+
+| Sistema | Versione minima | Note |
+|---------|-----------------|------|
+| Ubuntu Server | 22.04 | |
+| Raspberry Pi OS 64 bit | Debian 13 (trixie) | il sistema a 32 bit (armhf) non è supportato |
+| Debian | 13 | sperimentale |
+
+Differenze su Raspberry Pi OS:
+- **rete**: se l'interfaccia è gestita da NetworkManager, JackTools cambia solo le impostazioni IPv4 del suo profilo (DHCP, DNS fissi o indirizzo statico). SSID e password del Wi-Fi non vengono toccati. Si può scegliere il cavo (`eth0`) o il Wi-Fi (`wlan0`): il Wi-Fi deve essere già configurato, ad esempio con Raspberry Pi Imager o `nmtui`. Prima di attivare la nuova configurazione viene programmato un ripristino automatico: se non si conferma entro 90 secondi (`JACKTOOLS_NM_TIMEOUT`), o se la sessione SSH cade, torna quella precedente;
+- **swap**: è gestita da `rpi-swap` (zram), quindi il passo swap viene saltato;
+- **hostname**: un file in `/etc/cloud/cloud.cfg.d/` impedisce a cloud-init di riscrivere hostname e `/etc/hosts` a ogni avvio (vale anche per Ubuntu con cloud-init);
+- **utente predefinito**: il passo di eliminazione propone `pi` invece di `ubuntu`, e rimuove anche `/etc/sudoers.d/010_pi-nopasswd` se esiste;
+- **aggiornamenti automatici**: includono l'archivio Raspberry Pi (kernel e firmware);
+- **fail2ban**: senza `/var/log/auth.log` legge il journal di systemd.
+
 ## Replicare un server
 
 1. Sul server già configurato: **Manutenzione → Genera il file di configurazione**. Il file finisce in `/root/jacktools-<host>-<data>.conf`. Hostname e rete restano commentati; le password non vengono mai esportate.
 2. Copiare il file sul nuovo server: `scp /root/jacktools-*.conf nuovo-server:/root/`
 3. Lanciare il comando stampato dall'export, cioè l'avvio qui sopra con in fondo `-- all --config /root/<file>.conf`.
+
+Un file esportato da Ubuntu funziona anche su Raspberry Pi OS e viceversa: le chiavi sono le stesse e i passi non applicabili vengono saltati.
 
 ## Powerline
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sopralluogo-rpi.sh: read-only survey of a Raspberry Pi OS (or Debian) host before porting
-# JackTools to it (CLAUDE.md, roadmap 9.0). It changes nothing on the system: it only reads
+# JackTools to it. It changes nothing on the system: it only reads
 # files and runs query commands. The one file it writes is the report, created 0600.
 # Secrets found in network files (Wi-Fi keys, 802.1X passwords) are redacted; cloud-init
 # user-data is listed, never printed, because it may hold password hashes.

@@ -10,24 +10,27 @@ maint_do() {
     return 0
 }
 
-maintenance_menu() {
-    local choice
-    local -a items=(
-        "$(msg_get maint.menu.status)" "$(msg_get maint.menu.updates)" "$(msg_get maint.menu.fail2ban)"
-        "$(msg_get maint.menu.users)" "$(msg_get maint.menu.firewall)" "$(msg_get maint.menu.ssh)"
-        "$(msg_get maint.menu.docker)" "$(msg_get maint.menu.export)"
-    )
-    while ui_menu choice maint.menu.title items; do
-        case "$choice" in
-            0) maint_do status_report ;;
-            1) maint_do run_single_step upgrade ;;
-            2) maint_do maint_f2b_menu ;;
-            3) maint_do maint_users_menu ;;
-            4) maint_do maint_fw_menu ;;
-            5) maint_do maint_ssh_menu ;;
-            6) maint_do maint_docker_menu ;;
-            7) maint_do export_run ;;
-        esac
+# maint_submenu TITLE_KEY "LABEL_KEY|COMMAND [ARGS...]"...: menu of actions until "back".
+# COMMAND and ARGS are split on blanks (function names and validated user names only).
+maint_submenu() {
+    local maint_submenu_title="$1" maint_submenu_entry maint_submenu_choice
+    local -a maint_submenu_items=() maint_submenu_commands=() maint_submenu_command
+    shift
+    for maint_submenu_entry in "$@"; do
+        maint_submenu_items+=("$(msg_get "${maint_submenu_entry%%|*}")")
+        maint_submenu_commands+=("${maint_submenu_entry#*|}")
+    done
+    while ui_menu maint_submenu_choice "$maint_submenu_title" maint_submenu_items; do
+        read -r -a maint_submenu_command <<<"${maint_submenu_commands[$maint_submenu_choice]}"
+        maint_do "${maint_submenu_command[@]}"
     done
     return 0
+}
+
+maintenance_menu() {
+    maint_submenu maint.menu.title \
+        "maint.menu.status|status_report" "maint.menu.updates|run_single_step upgrade" \
+        "maint.menu.fail2ban|maint_f2b_menu" "maint.menu.users|maint_users_menu" \
+        "maint.menu.firewall|maint_fw_menu" "maint.menu.ssh|maint_ssh_menu" \
+        "maint.menu.docker|maint_docker_menu" "maint.menu.export|export_run"
 }

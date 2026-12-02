@@ -14,7 +14,7 @@ swap_size_mib() {
     esac
 }
 
-valid_swap_size() { [[ "$1" == 0 || "$1" =~ ^[1-9][0-9]{0,5}[MG]$ ]]; }
+valid_swap_size() { [[ "$1" == 0 ]] || valid_size_mg "$1"; }
 
 swap_ram_mib() { awk '/^MemTotal:/ { printf "%d", $2 / 1024 }' "$(root_path /proc/meminfo)" 2>/dev/null || printf 0; }
 
@@ -101,4 +101,14 @@ swap_apply() {
 
 swap_verify() { swap_compliant; }
 
-step_register swap step.swap system 0 container
+# Shown when the step is skipped on Raspberry Pi OS (rpi-swap manages swap there).
+swap_skip_note() {
+    local line
+    msg swap.rpi_swap
+    while IFS= read -r line; do [[ -n "$line" ]] && printf '    %s\n' "$line"; done < <(swap_active_summary)
+    return 0
+}
+
+swap_active_summary() { swapon --show 2>/dev/null || true; }
+
+step_register swap step.swap system 0 container os:raspios

@@ -3,25 +3,19 @@
 # ports, then enable. Existing rules are never removed.
 set -Eeuo pipefail
 
-# One checklist entry per service; an entry may open several ports (space separated).
-UFW_COMMON_RULES=(
-    80/tcp 443/tcp '8080/tcp 8443/tcp'
-    445/tcp 21/tcp
-    25/tcp '465/tcp 587/tcp' '143/tcp 993/tcp' '110/tcp 995/tcp'
-    3306/tcp 5432/tcp 6379/tcp 27017/tcp
-    '53/tcp 53/udp' 51820/udp 1194/udp
+# One checklist entry per service, "label key|ports": an entry may open several ports.
+UFW_COMMON=(
+    "ufw.rule.http|80/tcp" "ufw.rule.https|443/tcp" "ufw.rule.web_alt|8080/tcp 8443/tcp"
+    "ufw.rule.smb|445/tcp" "ufw.rule.ftp|21/tcp"
+    "ufw.rule.smtp|25/tcp" "ufw.rule.submission|465/tcp 587/tcp" "ufw.rule.imap|143/tcp 993/tcp"
+    "ufw.rule.pop3|110/tcp 995/tcp"
+    "ufw.rule.mysql|3306/tcp" "ufw.rule.postgres|5432/tcp" "ufw.rule.redis|6379/tcp" "ufw.rule.mongodb|27017/tcp"
+    "ufw.rule.dns|53/tcp 53/udp" "ufw.rule.wireguard|51820/udp" "ufw.rule.openvpn|1194/udp"
 )
 # msg-keys: ufw.rule.http ufw.rule.https ufw.rule.web_alt ufw.rule.smb ufw.rule.ftp
 # msg-keys: ufw.rule.smtp ufw.rule.submission ufw.rule.imap ufw.rule.pop3
 # msg-keys: ufw.rule.mysql ufw.rule.postgres ufw.rule.redis ufw.rule.mongodb
 # msg-keys: ufw.rule.dns ufw.rule.wireguard ufw.rule.openvpn
-UFW_COMMON_KEYS=(
-    ufw.rule.http ufw.rule.https ufw.rule.web_alt
-    ufw.rule.smb ufw.rule.ftp
-    ufw.rule.smtp ufw.rule.submission ufw.rule.imap ufw.rule.pop3
-    ufw.rule.mysql ufw.rule.postgres ufw.rule.redis ufw.rule.mongodb
-    ufw.rule.dns ufw.rule.wireguard ufw.rule.openvpn
-)
 
 valid_ufw_rule() {
     [[ "$1" =~ ^([1-9][0-9]{0,4})(/(tcp|udp))?$ ]] && (( BASH_REMATCH[1] <= 65535 ))
@@ -42,16 +36,16 @@ ufw_collect() {
     [[ "$ENV_VIRT_KIND" == container ]] && ui_warn ufw.container_warning
     ssh_port=${CFG[SSH_PORT]:-$(ssh_current_port)}
     msg ufw.ssh_rule "$ssh_port"
-    for i in "${!UFW_COMMON_RULES[@]}"; do labels+=("$(msg_get "${UFW_COMMON_KEYS[$i]}")"); selected+=(0); done
+    for i in "${!UFW_COMMON[@]}"; do labels+=("$(msg_get "${UFW_COMMON[$i]%%|*}")"); selected+=(0); done
     labels+=("$(msg_get ufw.rule.other)"); selected+=(0)
     ui_checklist ufw.rules.title labels selected || return 1
     CFG[UFW_ALLOW]="$ssh_port/tcp"
-    for i in "${!UFW_COMMON_RULES[@]}"; do
+    for i in "${!UFW_COMMON[@]}"; do
         [[ ${selected[$i]} == 1 ]] || continue
         # shellcheck disable=SC2086 # One entry may hold several space-separated rules.
-        words_add 'CFG[UFW_ALLOW]' ${UFW_COMMON_RULES[$i]}
+        words_add 'CFG[UFW_ALLOW]' ${UFW_COMMON[$i]#*|}
     done
-    if [[ ${selected[${#UFW_COMMON_RULES[@]}]} == 1 ]]; then
+    if [[ ${selected[${#UFW_COMMON[@]}]} == 1 ]]; then
         ui_ask_list extra valid_ufw_rule ufw.invalid_rule ufw.prompt.other || return 1
         # shellcheck disable=SC2086 # Validated rules, space separated.
         words_add 'CFG[UFW_ALLOW]' $extra

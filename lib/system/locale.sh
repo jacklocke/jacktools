@@ -68,13 +68,34 @@ locale_render() {
     ' "$1"
 }
 
+# locale_gen_render SOURCE LOCALE: /etc/locale.gen with LOCALE enabled (uncommented, or
+# added as "LOCALE UTF-8"). Debian's locale-gen ignores its arguments and reads this file.
+locale_gen_render() {
+    awk -v want="$2" '
+        { line = $0; sub(/^[[:space:]]*#[[:space:]]*/, "", line); split(line, f, /[[:space:]]+/) }
+        !done && f[1] == want && f[2] != "" { print line; done = 1; next }
+        { print }
+        END { if (!done) print want " UTF-8" }
+    ' "$1"
+}
+
+# locale_generate: make CFG[LOCALE] available.
+locale_generate() {
+    local file
+    command_exists locale-gen || { ui_error locale.no_locale_gen; return 1; }
+    if os_locale_gen_by_file; then
+        file=$(root_path /etc/locale.gen)
+        fs_write_managed "$file" locale-gen 0644 locale_gen_render "$(fs_source "$file")" "${CFG[LOCALE]}" || return 1
+        run locale-gen || { ui_error locale.generate_failed "${CFG[LOCALE]}"; return 1; }
+    else
+        run locale-gen "${CFG[LOCALE]}" || { ui_error locale.generate_failed "${CFG[LOCALE]}"; return 1; }
+    fi
+}
+
 locale_apply() {
     local file
     [[ "$(locale_current)" == "${CFG[LOCALE]}" ]] && return 0
-    if ! locale_available "${CFG[LOCALE]}"; then
-        command_exists locale-gen || { ui_error locale.no_locale_gen; return 1; }
-        run locale-gen "${CFG[LOCALE]}" || { ui_error locale.generate_failed "${CFG[LOCALE]}"; return 1; }
-    fi
+    if ! locale_available "${CFG[LOCALE]}"; then locale_generate || return 1; fi
     file=$(root_path /etc/default/locale)
     fs_write_managed "$file" default-locale 0644 locale_render "$(fs_source "$file")" "${CFG[LOCALE]}" || return 1
     state_flag NEW_SHELL

@@ -16,7 +16,8 @@ declare -gA STEP_LABEL=() STEP_PHASE=() STEP_DEFAULT=() STEP_SKIP_ON=()
 STEP_RC_FAILED=1
 STEP_RC_RESTORED=3
 
-# step_register ID LABEL_KEY PHASE DEFAULT(1|0) [VIRT_KINDS_TO_SKIP...]
+# step_register ID LABEL_KEY PHASE DEFAULT(1|0) [SKIP_ON...]
+# SKIP_ON: virtualization kinds (container, vm) and os:<profile> tokens where the step does not apply.
 step_register() {
     local id="$1"
     [[ -v "STEP_PHASE[$id]" ]] || STEP_IDS+=("$id")
@@ -30,7 +31,9 @@ step_label() { msg_get "${STEP_LABEL[$1]}"; }
 
 step_exists() { [[ -v "STEP_PHASE[$1]" ]]; }
 
-step_supported() { [[ " ${STEP_SKIP_ON[$1]} " != *" $ENV_VIRT_KIND "* ]]; }
+step_supported() { step_supported_virt "$1" && step_supported_os "$1"; }
+step_supported_virt() { ! words_has "${STEP_SKIP_ON[$1]}" "$ENV_VIRT_KIND"; }
+step_supported_os() { ! words_has "${STEP_SKIP_ON[$1]}" "$(os_skip_token)"; }
 
 # steps_of_phase PHASE RESULT_ARRAY: registered steps of PHASE, in registration order.
 steps_of_phase() {
@@ -55,7 +58,12 @@ steps_run() {
         if step_supported "$steps_run_id"; then
             steps_run_todo+=("$steps_run_id")
         else
-            ui_info steps.skipped_virt "$(step_label "$steps_run_id")" "$ENV_VIRT"
+            if step_supported_os "$steps_run_id"; then
+                ui_info steps.skipped_virt "$(step_label "$steps_run_id")" "$ENV_VIRT"
+            else
+                ui_info steps.skipped_os "$(step_label "$steps_run_id")" "$(os_label)"
+                declare -F "${steps_run_id}_skip_note" >/dev/null && "${steps_run_id}_skip_note"
+            fi
             state_set "${STEP_LABEL[$steps_run_id]}" SKIPPED
         fi
     done
@@ -135,7 +143,7 @@ steps_ordered() {
     shift
     steps_ordered_result=()
     for steps_ordered_id in "${STEP_IDS[@]}"; do
-        [[ " $* " == *" $steps_ordered_id "* ]] && steps_ordered_result+=("$steps_ordered_id")
+        words_has "$*" "$steps_ordered_id" && steps_ordered_result+=("$steps_ordered_id")
     done
     return 0
 }
